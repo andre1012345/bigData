@@ -1,0 +1,141 @@
+services:
+  hadoop-base:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hadoop-base:3.3.6
+    cpus: ${HADOOP_BASE_CPUS:-0.25}
+    mem_limit: ${HADOOP_BASE_MEM_LIMIT:-256m}
+    networks:
+      - volcano_network
+
+  namenode:
+    build: ./namenode
+    container_name: namenode
+    hostname: namenode
+    depends_on:
+      - hadoop-base
+    restart: unless-stopped
+    cpus: ${HADOOP_NAMENODE_CPUS:-1.0}
+    mem_limit: ${HADOOP_NAMENODE_MEM_LIMIT:-1g}
+    volumes:
+      - hadoop_namenode:/hadoop/dfs/name
+      - ./data/:/hadoop-data/input
+      - ./map_reduce/:/hadoop-data/map_reduce
+    environment:
+      - CLUSTER_NAME=test
+    ports:
+      - "9870:9870"
+      - "8020:8020"
+    networks:
+      - volcano_network
+
+  datanode1:
+    build: ./datanode
+    container_name: datanode1
+    hostname: datanode1
+    depends_on:
+      - hadoop-base
+      - namenode
+    restart: unless-stopped
+    cpus: ${HADOOP_DATANODE_CPUS:-0.75}
+    mem_limit: ${HADOOP_DATANODE_MEM_LIMIT:-768m}
+    volumes:
+      - hadoop_datanode1:/hadoop/dfs/data
+    networks:
+      - volcano_network
+
+  datanode2:
+    build: ./datanode
+    container_name: datanode2
+    hostname: datanode2
+    depends_on:
+      - hadoop-base
+      - namenode
+    restart: unless-stopped
+    cpus: ${HADOOP_DATANODE_CPUS:-0.75}
+    mem_limit: ${HADOOP_DATANODE_MEM_LIMIT:-768m}
+    volumes:
+      - hadoop_datanode2:/hadoop/dfs/data
+    networks:
+      - volcano_network
+
+  datanode3:
+    build: ./datanode
+    container_name: datanode3
+    hostname: datanode3
+    depends_on:
+      - hadoop-base
+      - namenode
+    restart: unless-stopped
+    cpus: ${HADOOP_DATANODE_CPUS:-0.75}
+    mem_limit: ${HADOOP_DATANODE_MEM_LIMIT:-768m}
+    volumes:
+      - hadoop_datanode3:/hadoop/dfs/data
+    networks:
+      - volcano_network
+
+  resourcemanager:
+    build: ./resourcemanager
+    container_name: resourcemanager
+    hostname: resourcemanager
+    restart: unless-stopped
+    depends_on:
+      - hadoop-base
+      - namenode
+      - datanode1
+      - datanode2
+      - datanode3
+    cpus: ${HADOOP_RM_CPUS:-0.5}
+    mem_limit: ${HADOOP_RM_MEM_LIMIT:-512m}
+    ports:
+      - "8089:8088"
+    networks:
+      - volcano_network
+
+  nodemanager1:
+    build: ./nodemanager
+    container_name: nodemanager1
+    hostname: nodemanager1
+    depends_on:
+      - hadoop-base
+      - namenode
+      - datanode1
+      - datanode2
+    restart: unless-stopped
+    cpus: ${HADOOP_NM_CPUS:-0.5}
+    mem_limit: ${HADOOP_NM_MEM_LIMIT:-512m}
+    ports:
+      - "8042:8042"
+    networks:
+      - volcano_network
+
+  historyserver:
+    build: ./historyserver
+    container_name: historyserver
+    hostname: historyserver
+    depends_on:
+      - hadoop-base
+      - namenode
+      - datanode1
+      - datanode2
+    restart: unless-stopped
+    cpus: ${HADOOP_HISTORY_CPUS:-0.5}
+    mem_limit: ${HADOOP_HISTORY_MEM_LIMIT:-512m}
+    volumes:
+      - hadoop_historyserver:/hadoop/yarn/timeline
+    ports:
+      - "8188:8188"
+    networks:
+      - volcano_network
+
+volumes:
+  hadoop_namenode:
+  hadoop_datanode1:
+  hadoop_datanode2:
+  hadoop_datanode3:
+  hadoop_historyserver:
+
+networks:
+  volcano_network:
+    external: true

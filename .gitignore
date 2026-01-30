@@ -1,0 +1,15 @@
+# OS / tooling noise
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# Repo-local stray files
+CACHED
+[internal]
+transferring
+=
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

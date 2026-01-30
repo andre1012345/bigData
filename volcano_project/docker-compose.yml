@@ -1,0 +1,40 @@
+services:
+  volcano-dashboard:
+    build:
+      context: .
+      dockerfile: ./dashboard/Dockerfile
+    container_name: volcano-dashboard
+    cpus: ${DASHBOARD_CPUS:-1.0}
+    mem_limit: ${DASHBOARD_MEM_LIMIT:-1g}
+    ports:
+      - "8501:8501"
+    environment:
+      HADOOP_CONF_DIR: /etc/hadoop
+      HDFS_RISK: "hdfs://namenode:8020/volcano/risk"
+    volumes:
+      - ../hadoop-environment/conf:/etc/hadoop:ro
+      - ./spark/volcano_dashboard.py:/volcano_project/spark/volcano_dashboard.py:ro
+    networks:
+      - volcano_network
+    restart: unless-stopped
+
+  volcano-producer:
+    build:
+      context: .
+      dockerfile: ./kafka/Dockerfile
+    container_name: volcano-producer
+    cpus: ${PRODUCER_CPUS:-0.5}
+    mem_limit: ${PRODUCER_MEM_LIMIT:-256m}
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "broker-1:9092,broker-2:9092"
+      KAFKA_TOPIC: "volcano_observations"
+      EVENT_INTERVAL_SECONDS: "0.5"
+      N_VOLCANOES: "10"
+      PRODUCER_SEED: "42"
+    networks:
+      - volcano_network
+    restart: unless-stopped
+
+networks:
+  volcano_network:
+    external: true

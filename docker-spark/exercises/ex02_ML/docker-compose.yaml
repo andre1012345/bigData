@@ -1,0 +1,10 @@
+version: "3.8"
+
+# This compose is meant ONLY to create and manage the common network
+# All the  other docker-compose (Spark, Hadoop, Kafka)
+# will use this network as external
+
+networks:
+  volcano_network:
+    name: volcano_network
+    driver: bridge

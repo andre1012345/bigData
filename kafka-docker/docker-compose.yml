@@ -1,0 +1,132 @@
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.0
+    container_name: zookeeper
+    cpus: ${ZOOKEEPER_CPUS:-0.5}
+    mem_limit: ${ZOOKEEPER_MEM_LIMIT:-512m}
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    restart: unless-stopped
+    networks:
+      - volcano_network
+
+  broker-1:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: broker-1
+    depends_on:
+      zookeeper:
+        condition: service_started
+    cpus: ${KAFKA_BROKER_CPUS:-1.0}
+    mem_limit: ${KAFKA_BROKER_MEM_LIMIT:-1g}
+    ports:
+      - "9092:9092"    # container port mapping (optional on host)
+      - "29092:29092"  # host access
+    environment:
+      KAFKA_BROKER_ID: "1"
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # Inside Docker: broker-1:9092
+      # From your host/WSL: localhost:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker-1:9092,PLAINTEXT_HOST://localhost:29092
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "2"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "2"
+      # Avoid race conditions (producer auto-creating a 1-partition topic before kafka-init runs)
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    restart: unless-stopped
+    networks:
+      - volcano_network
+
+  broker-2:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: broker-2
+    depends_on:
+      zookeeper:
+        condition: service_started
+    cpus: ${KAFKA_BROKER_CPUS:-1.0}
+    mem_limit: ${KAFKA_BROKER_MEM_LIMIT:-1g}
+    ports:
+      - "9093:9092"
+      - "29093:29092"
+    environment:
+      KAFKA_BROKER_ID: "2"
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # Inside Docker: broker-2:9092
+      # From your host/WSL: localhost:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker-2:9092,PLAINTEXT_HOST://localhost:29093
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "2"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "2"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    restart: unless-stopped
+    networks:
+      - volcano_network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      broker-1:
+        condition: service_started
+      broker-2:
+        condition: service_started
+    cpus: ${KAFKA_UI_CPUS:-0.5}
+    mem_limit: ${KAFKA_UI_MEM_LIMIT:-512m}
+    ports:
+      - "8083:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: "local"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "broker-1:9092,broker-2:9092"
+      KAFKA_CLUSTERS_0_ZOOKEEPER: "zookeeper:2181"
+    restart: unless-stopped
+    networks:
+      - volcano_network
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: kafka-init
+    depends_on:
+      broker-1:
+        condition: service_started
+      broker-2:
+        condition: service_started
+    environment:
+      - KAFKA_TOPIC
+      - KAFKA_PARTITIONS
+      - KAFKA_REPLICATION_FACTOR
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - |
+        set -euo pipefail
+        echo "Waiting for Kafka..."
+        cub kafka-ready -b broker-1:9092 2 180
+        topic="$${KAFKA_TOPIC:-volcano_observations}"
+        partitions="$${KAFKA_PARTITIONS:-20}"
+        rf="$${KAFKA_REPLICATION_FACTOR:-2}"
+        echo "Ensuring topic exists: $$topic (partitions=$$partitions, rf=$$rf)"
+        kafka-topics --bootstrap-server broker-1:9092 --create --if-not-exists \
+          --topic "$$topic" \
+          --partitions "$$partitions" \
+          --replication-factor "$$rf"
+        echo "Done."
+    restart: on-failure
+    networks:
+      - volcano_network
+
+networks:
+  volcano_network:
+    external: true
