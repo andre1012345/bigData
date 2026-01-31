@@ -1,9 +1,10 @@
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
+import altair as alt
 import pandas as pd
 import streamlit as st
-import altair as alt
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, desc, lit, max as smax, round as sround, when
 
@@ -19,7 +20,7 @@ def _default_hdfs_risk_path() -> str:
 
 
 # -----------------------------
-# CONFIG (no UI controls)
+# CONFIG
 # -----------------------------
 HDFS_RISK = os.getenv("HDFS_RISK", _default_hdfs_risk_path())
 ALERT_THRESHOLD = float(os.getenv("ALERT_THRESHOLD", "0.70"))
@@ -29,13 +30,53 @@ WATCH_THRESHOLD = min(WATCH_THRESHOLD, ALERT_THRESHOLD)
 SPARK_TIMEZONE = os.getenv("SPARK_TIMEZONE", "UTC")
 LOOKBACK_MINUTES = int(os.getenv("LOOKBACK_MINUTES", "30"))
 
+AUTO_REFRESH_DEFAULT = os.getenv("AUTO_REFRESH", "true").strip().lower() in {"1", "true", "yes", "y", "on"}
+AUTO_REFRESH_SECONDS_DEFAULT = int(os.getenv("AUTO_REFRESH_SECONDS", "10"))
+
 STATUS_NORMAL = "NORMAL"
 STATUS_ELEVATED = "ELEVATED"
 STATUS_CRITICAL = "CRITICAL"
+STATUS_COLORS = {
+    STATUS_NORMAL: "#00cc44",
+    STATUS_ELEVATED: "#ff9900",
+    STATUS_CRITICAL: "#ff3333",
+}
 
 st.set_page_config(page_title="Volcano Monitoring Dashboard", layout="wide")
-
 st.title("Volcano Monitoring Dashboard")
+
+with st.sidebar:
+    st.header("Controls")
+    auto_refresh = st.checkbox("Auto refresh", value=AUTO_REFRESH_DEFAULT)
+    refresh_seconds = st.number_input(
+        "Refresh interval (seconds)",
+        min_value=2,
+        max_value=60,
+        value=max(2, min(60, AUTO_REFRESH_SECONDS_DEFAULT)),
+        step=1,
+    )
+    if st.button("Refresh now"):
+        st.rerun()
+
+
+def schedule_autorefresh() -> None:
+    if not auto_refresh:
+        return
+    st.caption(f"Auto-refresh enabled (every {int(refresh_seconds)}s).")
+    time.sleep(int(refresh_seconds))
+    st.rerun()
+
+
+st.markdown(
+    f"<div style='font-size: 28px; font-weight: 800; letter-spacing: 0.5px;'>"
+    f"<span style='color: {STATUS_COLORS[STATUS_NORMAL]};'>NORMAL</span>"
+    f" / "
+    f"<span style='color: {STATUS_COLORS[STATUS_ELEVATED]};'>ELEVATED</span>"
+    f" / "
+    f"<span style='color: {STATUS_COLORS[STATUS_CRITICAL]};'>CRITICAL</span>"
+    f"</div>",
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_resource
@@ -49,8 +90,10 @@ def get_spark() -> SparkSession:
     )
 
 
-spark = get_spark()
+with st.spinner("Starting Spark session..."):
+    spark = get_spark()
 spark.sparkContext.setLogLevel("WARN")
+
 
 def hdfs_path_exists(path: str) -> bool:
     try:
@@ -93,18 +136,21 @@ try:
             "  /volcano_project/spark/volcano_streaming.py",
             language="bash",
         )
-        if st.button("Refresh data"):
-            st.rerun()
+        schedule_autorefresh()
         st.stop()
 
-    risk = load_risk_df()
+    with st.spinner("Loading risk data from HDFS..."):
+        risk = load_risk_df()
 except Exception as exc:
     st.error(f"Failed to read data from `{HDFS_RISK}`: {exc}")
+    schedule_autorefresh()
     st.stop()
 
-latest_end = risk.agg(smax("window_end").alias("latest_end")).first()["latest_end"]
+with st.spinner("Computing latest window..."):
+    latest_end = risk.agg(smax("window_end").alias("latest_end")).first()["latest_end"]
 if latest_end is None:
     st.warning("No parquet data found yet. Start the streaming job and wait 1–3 minutes.")
+    schedule_autorefresh()
     st.stop()
 
 latest_end_naive = latest_end.replace(tzinfo=None) if hasattr(latest_end, "tzinfo") else latest_end
@@ -151,11 +197,8 @@ latest_view = (
 latest_pdf = latest_view.toPandas()
 if latest_pdf.empty:
     st.warning("Parquet is readable, but no rows match the latest window. Wait for the next micro-batch.")
+    schedule_autorefresh()
     st.stop()
-
-volcano_ids = sorted(latest_pdf["volcano_id"].dropna().unique().tolist())
-default_volcano = str(latest_pdf.iloc[0]["volcano_id"]) if volcano_ids else ""
-default_volcano_index = volcano_ids.index(default_volcano) if default_volcano in volcano_ids else 0
 
 tab_monitoring, tab_trend = st.tabs(["Real-time monitoring", "Trend"])
 
@@ -166,7 +209,13 @@ with tab_monitoring:
         f"Latest window end ({SPARK_TIMEZONE}): {latest_end_naive.strftime('%Y-%m-%d %H:%M:%S')} · "
         f"Data lag: {lag_seconds // 60}m {lag_seconds % 60}s"
     )
-    st.dataframe(latest_pdf, width="stretch", hide_index=True, height=420)
+
+    def _style_status(value: str) -> str:
+        color = STATUS_COLORS.get(value, "#ffffff")
+        return f"color: {color}; font-weight: 700;"
+
+    styled_latest = latest_pdf.style.map(_style_status, subset=["status"])
+    st.dataframe(styled_latest, width="stretch", hide_index=True, height=420)
 
 with tab_trend:
     st.subheader(f"Trend (last {LOOKBACK_MINUTES} min)")
@@ -216,3 +265,4 @@ if st.button("Refresh"):
     st.rerun()
 
 st.caption(f"Dashboard render: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC")
+schedule_autorefresh()

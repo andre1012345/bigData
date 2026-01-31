@@ -11,6 +11,8 @@ services:
     environment:
       HADOOP_CONF_DIR: /etc/hadoop
       HDFS_RISK: "hdfs://namenode:8020/volcano/risk"
+      AUTO_REFRESH: "true"
+      AUTO_REFRESH_SECONDS: "10"
     volumes:
       - ../hadoop-environment/conf:/etc/hadoop:ro
       - ./spark/volcano_dashboard.py:/volcano_project/spark/volcano_dashboard.py:ro
