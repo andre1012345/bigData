@@ -37,7 +37,7 @@ CHECKPOINT_DIR = os.getenv(
 )
 
 ALERT_THRESHOLD = float(os.getenv("ALERT_THRESHOLD", "0.70"))
-TRIGGER_INTERVAL = os.getenv("TRIGGER_INTERVAL", "10 seconds")
+TRIGGER_INTERVAL = os.getenv("TRIGGER_INTERVAL", "60 seconds")
 
 builder = SparkSession.builder.appName("VolcanoRiskStreaming")
 if SPARK_MASTER:

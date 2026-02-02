@@ -45,7 +45,7 @@ The pipeline consists of three main components with different lifecycles:
 
 2. **Spark Streaming Job** (`volcano_project/spark/volcano_streaming.py`): A long-running background process that:
    - Reads from Kafka continuously
-   - Aggregates each micro-batch (default trigger: 10 seconds) into per-volcano averages
+   - Aggregates each micro-batch (default trigger: 60 seconds) into per-volcano averages
    - Computes a normalized `risk_score` in `[0, 1]` (+ `is_alert`)
    - Writes results as Parquet files to HDFS at `hdfs://namenode:8020/volcano/risk`
 
@@ -248,12 +248,12 @@ docker exec -it spark-master /spark/bin/spark-submit \
 
 **Keep this terminal running**. The command stays running until you stop it (Ctrl+C). Check the Spark UI to confirm the application is active.
 
-**Batch duration (micro-batch interval)**: by default, the streaming job processes and writes one output “batch” every **10 seconds** (Spark `processingTime` trigger). So the dashboard typically updates in ~10s steps (plus end-to-end latency).
+**Batch duration (micro-batch interval)**: by default, the streaming job processes and writes one output “batch” every **60 seconds** (Spark `processingTime` trigger). Increasing this interval reduces the number of batch executions (lower scheduling overhead) but also makes the dashboard update less frequently.
 
 **Environment Variables**:
 - `SHUFFLE_PARTITIONS`: Number of Spark shuffle partitions (default: `10`, reduce to `4-10` for lower-end machines)
 - `STARTING_OFFSETS`: Where to start reading (`earliest` or `latest`, default: `latest`)
-- `TRIGGER_INTERVAL`: Micro-batch interval (default: `10 seconds`)
+- `TRIGGER_INTERVAL`: Micro-batch interval (default: `60 seconds`, Spark `processingTime`, e.g. `60 seconds` or `1 minute`)
 
 Example (set batch duration to 5 seconds):
 ```bash
@@ -447,7 +447,15 @@ Since this project visualizes **real-time risk trends**, you should reset data b
 docker exec namenode /opt/hadoop-3.3.6/bin/hdfs dfs -rm -r -f /volcano/risk
 docker exec namenode /opt/hadoop-3.3.6/bin/hdfs dfs -rm -r -f /volcano/checkpoints/risk_simple
 
-# 3. Restart streaming job
+# 3. (Optional) Delete old Kafka messages by re-creating the topic
+# Stop the producer briefly to avoid send errors while the topic is deleted/re-created.
+docker stop volcano-producer
+docker exec -it broker-1 kafka-topics --bootstrap-server broker-1:9092 \
+  --delete --topic volcano_observations
+cd kafka-docker && docker compose up -d --force-recreate kafka-init
+docker start volcano-producer
+
+# 4. Restart streaming job
 docker exec -it spark-master env STARTING_OFFSETS=latest /spark/bin/spark-submit \
   --master spark://spark-master:7077 \
   --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0 \
@@ -455,6 +463,11 @@ docker exec -it spark-master env STARTING_OFFSETS=latest /spark/bin/spark-submit
 ```
 
 This ensures your dashboard displays real-time trends starting from the current moment, making it easy to demonstrate how risk scores evolve over time for all 10 volcanoes.
+
+**If topic deletion fails** (some Kafka configs disable it): wipe Kafka volumes (deletes all topics/history):
+```bash
+cd kafka-docker && docker compose down -v && docker compose up -d
+```
 
 ### Troubleshooting: Dashboard Shows "Old" Timestamps
 
